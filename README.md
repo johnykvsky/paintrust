@@ -3,6 +3,13 @@
 A small, fast paint app for Linux, written in Rust. It draws no animations and only
 redraws when something changes.
 
+![Version](https://img.shields.io/badge/version-v0.0.4-brightgreen)
+![imge](https://img.shields.io/badge/Language-Rust-orange)
+![GUI](https://img.shields.io/badge/GUI-egui%20%2F%20eframe-blue)
+![Engine](https://img.shields.io/badge/Engine-image--rs-green)
+
+---
+
 ![screenshot](screenshot.png)
 
     make run                      # build and start (FILE=picture.png opens a picture)
