@@ -1,0 +1,21 @@
+[package]
+name = "paintrust"
+description = "Paintrust: a small, fast paint app with layers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+paintrust-core.workspace = true
+eframe.workspace = true
+rfd.workspace = true
+arboard.workspace = true
+fontdb = "0.24.0"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["eframe", "wgpu"] }
+
+[lints]
+workspace = true

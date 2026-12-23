@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Paintrust
+Comment=Small, fast paint app
+Exec=paintrust %f
+Icon=paintrust
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;
+MimeType=image/png;image/jpeg;image/bmp;image/gif;image/webp;
+StartupWMClass=paintrust

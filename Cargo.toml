@@ -1,0 +1,52 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "apps/paintrust"]
+
+[workspace.package]
+version = "0.0.4"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+paintrust-core = { path = "crates/core" }
+# glow (OpenGL) starts faster and is smaller than the default wgpu.
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+rfd = "0.18"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
+ab_glyph = "0.2"
+# Colour profiles; `image` already builds it.
+moxcms = "0.8"
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+# Never crash: these are allowed in tests only (see clippy.toml).
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+dbg_macro = "warn"
+
+# Pixel loops are unusably slow unoptimised, even while developing.
+[profile.dev]
+debug = false
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
+
+[profile.dev.package.paintrust-core]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
