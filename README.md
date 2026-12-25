@@ -90,8 +90,7 @@ The menus show every shortcut, and Ctrl+K finds any command by name. The ones wo
 
 Checks:
 
-    make test
-    make lint
+    make check                    # what CI runs: make lint, then make test
     cargo run --release -p paintrust-core --example speed
 
 Tests open no windows and leave the clipboard alone. Some of them use the app at random and
