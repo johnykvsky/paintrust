@@ -14,7 +14,7 @@ redraws when something changes.
 ![screenshot](screenshot.png)
 
     make run                      # build and start (FILE=picture.png opens a picture)
-    make build && make install    # install to ~/.local
+    make install                  # build and install to ~/.local
     make uninstall                # remove it again
     make clean                    # delete build files
 
