@@ -2,30 +2,67 @@ use super::*;
 use eframe::App as _;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use crate::store::tests::TempDir;
 
 /// An app that neither reads nor writes any files of its own.
-pub(super) fn app() -> Harness<'static, PaintApp> {
+pub(super) fn app() -> Harness<'static, TestApp> {
     start(Store::open(None, None), None)
 }
 
-pub(super) fn start(store: Store, file: Option<PathBuf>) -> Harness<'static, PaintApp> {
+/// The app in a test window. It is there from the first frame on.
+///
+/// `build_eframe` of `egui_kittest` would do the same, but it turns accesskit on, and that brings in zbus 5.
+pub(super) struct TestApp(Option<PaintApp>);
+
+impl std::ops::Deref for TestApp {
+    type Target = PaintApp;
+    fn deref(&self) -> &PaintApp {
+        self.0.as_ref().unwrap()
+    }
+}
+
+impl std::ops::DerefMut for TestApp {
+    fn deref_mut(&mut self) -> &mut PaintApp {
+        self.0.as_mut().unwrap()
+    }
+}
+
+pub(super) fn start(store: Store, file: Option<PathBuf>) -> Harness<'static, TestApp> {
+    let made = Rc::new(RefCell::new(None));
+    let new = made.clone();
+    let mut frame = eframe::Frame::_new_kittest();
     let mut h = Harness::builder()
         .with_size(vec2(1360.0, 860.0))
         .with_step_dt(1.0 / 60.0) // quick enough for double clicks
-        .build_eframe(|cc| PaintApp::new(cc, store, file));
+        .with_context_setup(move |ctx| {
+            let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+            *new.borrow_mut() = Some(PaintApp::new(&cc, store, file));
+        })
+        .build_ui_state(
+            move |ui, app: &mut TestApp| {
+                let app = app.0.get_or_insert_with(|| made.take().unwrap());
+                app.logic(ui, &mut frame);
+                // The whole window, as in the real one: `ui` has a margin.
+                let window = egui::UiBuilder::new().max_rect(ui.ctx().viewport_rect());
+                let mut root = egui::Ui::new(ui.ctx().clone(), egui::Id::unique("window"), window);
+                app.ui(&mut root, &mut frame);
+            },
+            TestApp(None),
+        );
     h.run();
     h
 }
 
 /// Where a picture position is on screen.
-pub(super) fn screen(h: &Harness<'_, PaintApp>, x: f32, y: f32) -> Pos2 {
+pub(super) fn screen(h: &Harness<'_, TestApp>, x: f32, y: f32) -> Pos2 {
     let v = &h.state().view;
     v.panel.min + v.offset + vec2(x, y) * v.zoom
 }
 
-pub(super) fn drag(h: &mut Harness<'_, PaintApp>, points: &[(f32, f32)], modifiers: Modifiers) {
+pub(super) fn drag(h: &mut Harness<'_, TestApp>, points: &[(f32, f32)], modifiers: Modifiers) {
     let at: Vec<Pos2> = points.iter().map(|p| screen(h, p.0, p.1)).collect();
     let button = |pos, pressed| egui::Event::PointerButton {
         pos,
@@ -49,7 +86,7 @@ pub(super) fn drag(h: &mut Harness<'_, PaintApp>, points: &[(f32, f32)], modifie
 }
 
 /// With PAINTRUST_SHOTS=folder, saves what the window looks like.
-pub(super) fn shot(h: &mut Harness<'_, PaintApp>, name: &str) {
+pub(super) fn shot(h: &mut Harness<'_, TestApp>, name: &str) {
     if let Some(dir) = std::env::var_os("PAINTRUST_SHOTS") {
         let image = h.render().unwrap();
         image.save(Path::new(&dir).join(name)).unwrap();
@@ -102,7 +139,7 @@ fn paste_enlarge_scale_and_turn_through_the_window() {
     let (red, blue) = (Rgba::rgb(216, 58, 52), Rgba::rgb(40, 90, 200));
     let mut piece = Raster::new(1600, 400, red).unwrap();
     piece.fill_rect(Rect::new(0, 0, 200, 400), blue);
-    let app = h.state_mut();
+    let app = &mut **h.state_mut();
     app.session.paste(&mut app.tools, piece, [0.0; 4]);
     h.run();
     shot(&mut h, "paste.png");
@@ -148,7 +185,7 @@ fn paste_enlarge_scale_and_turn_through_the_window() {
     assert!(h.state().session.has_selection());
 }
 
-fn type_text(h: &mut Harness<'_, PaintApp>, text: &str) {
+fn type_text(h: &mut Harness<'_, TestApp>, text: &str) {
     h.event(egui::Event::Text(text.to_owned()));
     h.run();
 }
@@ -276,7 +313,7 @@ fn crop_button_frames_and_crops() {
     // The right edge, by its handle.
     drag(&mut h, &[(900.0, 300.0), (1000.0, 300.0)], Modifiers::NONE);
     h.run();
-    let size = |h: &Harness<'_, PaintApp>| h.state().session.crop_box().map(|b| b.size);
+    let size = |h: &Harness<'_, TestApp>| h.state().session.crop_box().map(|b| b.size);
     assert_eq!(size(&h), Some((800, 400)));
     shot(&mut h, "crop.png");
     h.key_press(egui::Key::Enter);
@@ -301,7 +338,7 @@ fn lasso_corners_and_moving_the_outline_through_the_window() {
     h.run();
     h.get_by_label("Click corners").click();
     h.run();
-    let click = |h: &mut Harness<'_, PaintApp>, x, y| drag(h, &[(x, y)], Modifiers::NONE);
+    let click = |h: &mut Harness<'_, TestApp>, x, y| drag(h, &[(x, y)], Modifiers::NONE);
     for (x, y) in [
         (200.0, 100.0),
         (700.0, 150.0),
@@ -319,7 +356,7 @@ fn lasso_corners_and_moving_the_outline_through_the_window() {
     shot(&mut h, "corners.png");
     click(&mut h, 202.0, 101.0); // the first corner closes it
     assert!(h.state().session.corners().is_none());
-    let origin = |h: &Harness<'_, PaintApp>| {
+    let origin = |h: &Harness<'_, TestApp>| {
         let outline = h.state().session.selection_outline().unwrap();
         (outline.origin, outline.size)
     };
@@ -399,7 +436,7 @@ fn see_through_and_dashed_painting_through_the_window() {
         (ShapeKind::Rectangle, (600.0, 330.0), (850.0, 600.0)),
         (ShapeKind::Ellipse, (900.0, 330.0), (1200.0, 600.0)),
     ] {
-        let app = h.state_mut();
+        let app = &mut **h.state_mut();
         app.session.set_shape(&mut app.tools, kind);
         drag(&mut h, &[from, to], Modifiers::NONE);
     }
@@ -420,7 +457,7 @@ fn the_window_rests_when_nothing_changes() {
 #[test]
 fn panels_drive_layers_colours_and_view() {
     let mut h = app();
-    let click = |h: &mut Harness<'_, PaintApp>, name: &str| {
+    let click = |h: &mut Harness<'_, TestApp>, name: &str| {
         h.get_by_label(name).click();
         h.run();
     };
@@ -519,7 +556,7 @@ fn panels_drive_layers_colours_and_view() {
 }
 
 pub(super) fn wait_for(
-    h: &mut Harness<'_, PaintApp>,
+    h: &mut Harness<'_, TestApp>,
     seconds: f32,
     done: impl Fn(&PaintApp) -> bool,
 ) {
@@ -610,7 +647,7 @@ fn ages_read_well() {
     assert_eq!(text(90_000), "1 day ago");
 }
 
-fn open_menu_item(h: &mut Harness<'_, PaintApp>, menu: &str, item: &str) {
+fn open_menu_item(h: &mut Harness<'_, TestApp>, menu: &str, item: &str) {
     h.get_by_label(menu).click();
     h.run();
     h.get_by_label(item).click();
@@ -703,7 +740,7 @@ fn merged_layers_are_never_lost_silently() {
     io::save(&Document::new(40, 30, Rgba::WHITE).unwrap(), &png).unwrap();
     let mut h = start(dir.store(), Some(png.clone()));
     let ctx = h.ctx.clone();
-    let app = h.state_mut();
+    let app = &mut **h.state_mut();
     app.run(Command::LayerNew, &ctx);
     assert!(app.save()); // no question while working
     assert_eq!(io::open(&png).unwrap().layers().len(), 1);
@@ -739,7 +776,7 @@ fn changes_by_other_programs_are_noticed() {
     io::save(&doc(Rgba::WHITE), &file).unwrap();
     let mut h = start(dir.store(), Some(file.clone()));
     let ctx = h.ctx.clone();
-    let app = h.state_mut();
+    let app = &mut **h.state_mut();
     app.run(Command::InvertColors, &ctx);
     assert!(app.save()); // our own saves are no surprise
     app.run(Command::InvertColors, &ctx);
@@ -808,7 +845,7 @@ fn jpeg_quality_is_asked_and_kept_for_the_picture() {
 
     // Another picture doesn't get the low quality without being asked, even when
     // it's saved while closing.
-    let app = h.state_mut();
+    let app = &mut **h.state_mut();
     app.show_picture(Session::default());
     app.run(Command::InvertColors, &ctx);
     app.run(Command::InvertColors, &ctx);
@@ -829,7 +866,7 @@ fn saving_over_an_animation_asks_first() {
     let bytes = include_bytes!("two-frames.gif");
     std::fs::write(&file, bytes).unwrap();
     let mut h = start(dir.store(), Some(file.clone()));
-    let app = h.state_mut();
+    let app = &mut **h.state_mut();
     answer(&[("is animated", MessageDialogResult::Cancel)]);
     assert!(!app.save());
     assert_eq!(std::fs::read(&file).unwrap(), bytes);
@@ -885,13 +922,13 @@ fn a_copied_file_pastes_as_its_picture() {
 #[test]
 fn the_history_list_shows_steps_and_goes_to_them() {
     let mut h = app();
-    let click = |h: &mut Harness<'_, PaintApp>, name: &str| {
+    let click = |h: &mut Harness<'_, TestApp>, name: &str| {
         h.get_by_label(name).click();
         h.run();
     };
     h.state_mut().tools.settings.size = 30;
     let start = h.state().session.doc.clone();
-    let stroke = |h: &mut Harness<'_, PaintApp>, y: f32| {
+    let stroke = |h: &mut Harness<'_, TestApp>, y: f32| {
         drag(h, &[(200.0, y), (900.0, y)], Modifiers::NONE);
         h.run();
     };
@@ -919,7 +956,7 @@ fn the_history_list_shows_steps_and_goes_to_them() {
 
     // A loose piece is listed at once, and Esc takes it off again.
     let piece = Raster::new(80, 80, Rgba::rgb(216, 58, 52)).unwrap();
-    let app = h.state_mut();
+    let app = &mut **h.state_mut();
     app.session.paste(&mut app.tools, piece, [0.0; 4]);
     h.run();
     h.get_by_label("Step 4: Paste");
@@ -936,4 +973,95 @@ fn the_history_list_shows_steps_and_goes_to_them() {
     h.get_by_label("Step 23: Brush");
     assert!(h.query_by_label("Step 0: New picture").is_none());
     shot(&mut h, "history-long.png");
+}
+
+/// What the window library does when a minimised window is asked to close, or just gets time.
+fn while_minimised(h: &mut Harness<'_, TestApp>, close: bool) -> Vec<egui::ViewportCommand> {
+    let mut raw = egui::RawInput::default();
+    let window = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
+    window.minimized = Some(true);
+    if close {
+        window.events.push(egui::ViewportEvent::Close);
+    }
+    let ctx = h.ctx.clone();
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut out = ctx.run_logic(&raw, |ctx| h.state_mut().logic(ctx, &mut frame));
+    out.viewport_commands
+        .remove(&egui::ViewportId::ROOT)
+        .unwrap_or_default()
+}
+
+#[test]
+fn closing_a_minimised_window_asks_about_unsaved_work() {
+    let cancelled = |commands: &[_]| commands.contains(&egui::ViewportCommand::CancelClose);
+    let mut h = app();
+    drag(&mut h, &[(50.0, 50.0), (300.0, 200.0)], Modifiers::NONE);
+    answer(&[("save changes", MessageDialogResult::Cancel)]);
+    let commands = while_minimised(&mut h, true);
+    assert!(cancelled(&commands) && all_asked());
+    assert!(commands.contains(&egui::ViewportCommand::Minimized(false)));
+    assert!(h.state().session.is_modified());
+
+    answer(&[("save changes", MessageDialogResult::No)]);
+    assert!(!cancelled(&while_minimised(&mut h, true)) && all_asked());
+}
+
+#[test]
+fn safety_copies_are_made_while_minimised() {
+    let dir = TempDir::new("app-minimised");
+    let mut h = start(dir.store(), None);
+    drag(&mut h, &[(50.0, 50.0), (300.0, 200.0)], Modifiers::NONE);
+    while_minimised(&mut h, false);
+    assert!(!h.state().recovery.is_busy());
+    let start = Instant::now(); // the window's own clock stands still now
+    let folder = dir.0.join("state/recovery");
+    let copied = || {
+        let slots = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+        slots
+            .into_iter()
+            .any(|s| s.path().join("picture.paintrust").exists())
+    };
+    while !copied() {
+        assert!(start.elapsed().as_secs() < 20, "no copy");
+        std::thread::sleep(Duration::from_millis(50));
+        while_minimised(&mut h, false);
+    }
+    assert!(start.elapsed().as_secs_f32() > 1.0, "during a pause only");
+}
+
+#[test]
+fn the_theme_follows_the_desktop_until_one_is_chosen() {
+    let mut h = app();
+    let ctx = h.ctx.clone();
+    let dark = |h: &mut Harness<'_, TestApp>| {
+        h.run();
+        h.ctx.theme() == egui::Theme::Dark
+    };
+    assert!(dark(&mut h), "dark if the desktop doesn't say");
+    let desktop = h.state().system.clone().unwrap();
+    desktop.set(Some(false));
+    assert!(!dark(&mut h));
+    h.state_mut().run(Command::DarkTheme, &ctx);
+    assert!(dark(&mut h));
+    assert_eq!(h.state().store.saved.dark, Some(true));
+    h.state_mut().run(Command::DesktopTheme, &ctx);
+    assert!(!dark(&mut h));
+    assert_eq!(h.state().store.saved.dark, None);
+    h.state_mut().run(Command::DesktopTheme, &ctx); // keeps what's shown
+    desktop.set(Some(true));
+    assert!(!dark(&mut h));
+}
+
+#[test]
+fn a_picture_named_on_the_command_line_keeps_its_folder() {
+    let mut h = app();
+    let dir = TempDir::new("app-relative");
+    let file = dir.0.join("a.png");
+    io::save(&Document::new(4, 4, Rgba::WHITE).unwrap(), &file).unwrap();
+    let up = std::env::current_dir().unwrap().components().count() - 1;
+    let up: PathBuf = std::iter::repeat_n("..", up).collect();
+    let relative = up.join(file.strip_prefix("/").unwrap());
+    h.state_mut().open_path(&relative);
+    let path = h.state().session.path.clone().unwrap();
+    assert!(path.is_absolute() && path.exists(), "{path:?}");
 }

@@ -957,7 +957,13 @@ impl PaintApp {
             let on = self.picker.second == second;
             let response = ui.interact(rect, ui.scope_id().with(("well", second)), Sense::click());
             response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, name));
-            let line = if on { t.accent } else { t.line };
+            let line = if on {
+                t.accent
+            } else if response.hovered() {
+                t.text
+            } else {
+                t.line
+            };
             let painter = ui.painter();
             painter.rect_filled(rect.expand(3.0), 8.0, t.panel);
             painter.rect_filled(rect, 6.0, color32(*self.colour(second)));
@@ -1125,15 +1131,18 @@ impl PaintApp {
         let size = vec2(ui.available_width(), THUMB.y + 10.0);
         let (row, response) = ui.allocate_exact_size(size, Sense::click());
         response.widget_info(|| WidgetInfo::selected(Role::Button, true, active, &name));
+        let eye = ERect::from_min_size(row.min, vec2(30.0, row.height()));
+        let eye_id = ui.scope_id().with(("eye", index));
+        let shown = ui.interact(eye, eye_id, Sense::click());
         if active || response.hovered() {
             let fill = if active { t.on } else { t.hover };
             ui.painter().rect_filled(row, 6.0, fill);
         }
         let color = if active { t.on_text } else { t.text };
-
-        let eye = ERect::from_min_size(row.min, vec2(30.0, row.height()));
-        let eye_id = ui.scope_id().with(("eye", index));
-        let shown = ui.interact(eye, eye_id, Sense::click());
+        if shown.hovered() {
+            ui.painter()
+                .rect_filled(eye, 6.0, color.gamma_multiply(0.15));
+        }
         let action = if visible { "Hide" } else { "Show" };
         shown.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{action} {name}")));
         let (icon, tint) = if visible {

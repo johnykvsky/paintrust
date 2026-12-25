@@ -6,6 +6,7 @@ mod fonts;
 mod icons;
 mod recovery;
 mod store;
+mod system_theme;
 mod theme;
 
 use std::path::PathBuf;

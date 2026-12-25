@@ -4,7 +4,7 @@ A small, fast paint app for Linux, written in Rust. It draws no animations and o
 redraws when something changes.
 
 [![CI](https://github.com/johnykvsky/paintrust/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/johnykvsky/paintrust/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-v0.0.4-brightgreen)
+![Version](https://img.shields.io/badge/version-v0.0.5-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Language](https://img.shields.io/badge/language-Rust-orange)
 ![GUI](https://img.shields.io/badge/GUI-egui%20%2F%20eframe-blue)
@@ -64,11 +64,19 @@ The menus show every shortcut, and Ctrl+K finds any command by name. The ones wo
 - While a window like Resize is open, only the view can be changed.
 - JPEG and BMP have no transparency: see-through parts are saved on white. Only `.paintrust`
   keeps layers; Paintrust asks before saving them merged.
+- Drop a picture file on the window to open it. If you drop several, only the first is
+  opened. This doesn't work on Wayland yet, because the window library (winit) doesn't
+  support it there; use File > Open instead.
+- A JPEG photo keeps its details (date, place, camera) when it's saved as JPEG again or as a
+  project. Other file types don't get them. The small preview inside is removed, because it
+  would still show what you painted over or cropped away.
 - Only the first frame of an animated picture is opened.
 - WebP files can be at most 16,383 pixels wide or high.
 - While there is unsaved work, a safety copy is written during pauses. After a crash, use
   File > Recover unsaved pictures. The copies are in `~/.local/state/paintrust/recovery`,
-  the settings in `~/.config/paintrust/settings.json`.
+  the settings in `~/.config/paintrust/settings.json`. If that file is damaged, it's renamed
+  to `settings.json.broken` and Paintrust starts with the usual settings.
+- The theme is the same as the desktop's until you choose one in the View menu.
 
 ## Code
 

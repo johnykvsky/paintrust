@@ -23,12 +23,14 @@ use crate::canvas::{MAX_SIDE, Raster, check_size};
 use crate::color::Rgba;
 use crate::document::{Document, Layer, MAX_LAYERS};
 use crate::error::{Error, Result};
+use crate::exif;
 
 /// Largest file Paintrust will read.
 pub const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 /// JPEG quality (1 to 100) unless another one is chosen: hardly any visible loss.
 pub const JPEG_QUALITY: u8 = 92;
 const MANIFEST: &str = "manifest.json";
+const PHOTO_DETAILS: &str = "photo-details.exif";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
@@ -82,7 +84,16 @@ pub fn open(path: &Path) -> Result<Document> {
     if FileKind::from_path(path) == Some(FileKind::Project) {
         return load_project(&bytes);
     }
-    Ok(Document::from_raster(decode_image(&bytes)?))
+    let (raster, details) = decode(&bytes)?;
+    let mut doc = Document::from_raster(raster);
+    keep_details(&mut doc, details);
+    Ok(doc)
+}
+
+fn keep_details(doc: &mut Document, details: Option<Vec<u8>>) {
+    doc.photo_details = details
+        .and_then(|d| exif::updated(&d, doc.width(), doc.height()))
+        .map(Into::into);
 }
 
 /// Whether the file holds more than one frame (GIF, WebP or PNG). Paintrust reads only
@@ -117,21 +128,29 @@ fn limits() -> Limits {
 
 /// Decodes any supported image (format is detected from the bytes).
 pub fn decode_image(bytes: &[u8]) -> Result<Raster> {
+    Ok(decode(bytes)?.0)
+}
+
+/// Also returns what the camera noted, for JPEG.
+fn decode(bytes: &[u8]) -> Result<(Raster, Option<Vec<u8>>)> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     reader.limits(limits());
+    let is_jpeg = reader.format() == Some(ImageFormat::Jpeg);
     let mut decoder = reader.into_decoder()?;
     let (w, h) = decoder.dimensions();
     check_size(u64::from(w), u64::from(h))?;
     // Damaged extras must not keep a readable picture from opening.
     let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let profile = decoder.icc_profile().ok().flatten();
+    let details = decoder.exif_metadata().ok().flatten();
     let mut img = DynamicImage::from_decoder(decoder)?;
     img.apply_orientation(turn);
     let mut img = img.into_rgba8();
     if let Some(profile) = profile {
         to_srgb(&mut img, &profile);
     }
-    Raster::from_rgba8(img.width(), img.height(), img.as_raw())
+    let raster = Raster::from_rgba8(img.width(), img.height(), img.as_raw())?;
+    Ok((raster, details.filter(|_| is_jpeg)))
 }
 
 /// Converts from the picture's own colour range to the usual one of screens and the web.
@@ -211,8 +230,10 @@ pub fn save_quickly(doc: &Document, path: &Path) -> Result<()> {
 }
 
 pub fn encode(doc: &Document, kind: FileKind) -> Result<Vec<u8>> {
-    if kind == FileKind::Project {
-        return save_project(doc, false);
+    match kind {
+        FileKind::Project => return save_project(doc, false),
+        FileKind::Jpeg => return encode_jpeg(doc, JPEG_QUALITY),
+        _ => {}
     }
     let flat = doc.flatten()?;
     encode_raster(&flat, kind)
@@ -221,6 +242,11 @@ pub fn encode(doc: &Document, kind: FileKind) -> Result<Vec<u8>> {
 pub fn encode_jpeg(doc: &Document, quality: u8) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     let mut encoder = JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100));
+    let details = doc.photo_details.as_deref();
+    if let Some(details) = details.and_then(|d| exif::updated(d, doc.width(), doc.height())) {
+        // Only formats that can't hold them refuse.
+        let _ = encoder.set_exif_metadata(details);
+    }
     encoder.encode_image(&on_white(&doc.flatten()?)?)?;
     Ok(out)
 }
@@ -318,6 +344,10 @@ fn save_project(doc: &Document, quick: bool) -> Result<Vec<u8>> {
             file,
         });
     }
+    if let Some(details) = &doc.photo_details {
+        zip.start_file(PHOTO_DETAILS, deflated).map_err(zip_err)?;
+        zip.write_all(details)?;
+    }
     let manifest = Manifest {
         format: "paintrust".into(),
         version: 1,
@@ -367,7 +397,15 @@ fn load_project(bytes: &[u8]) -> Result<Document> {
         };
         layers.push(layer);
     }
-    Document::from_layers(manifest.width, manifest.height, layers, manifest.active)
+    let mut doc = Document::from_layers(manifest.width, manifest.height, layers, manifest.active)?;
+    let mut details = Vec::new();
+    // Most projects have none, and damaged ones must not keep the picture from opening.
+    let found = zip.by_name(PHOTO_DETAILS).is_ok_and(|entry| {
+        let limit = exif::MAX_BYTES as u64 + 1;
+        entry.take(limit).read_to_end(&mut details).is_ok()
+    });
+    keep_details(&mut doc, found.then_some(details));
+    Ok(doc)
 }
 
 /// Replaces a file completely or not at all, whatever goes wrong: writes a new file next to
@@ -465,6 +503,49 @@ mod tests {
         let out = decode_image(&tagged).unwrap();
         assert_eq!((out.width(), out.height()), (20, 40));
         assert!(out.get(10, 5).unwrap().r < 50 && out.get(10, 35).unwrap().r > 200);
+    }
+
+    #[test]
+    fn photo_details_survive_saving() {
+        let folder = temp_folder("details");
+        let file = |name: &str| folder.join(name);
+        let has = |name: &str, what: &[u8]| {
+            let bytes = fs::read(file(name)).unwrap();
+            bytes.windows(what.len()).any(|w| w == what)
+        };
+        let plain = encode(&Document::new(40, 20, Rgba::WHITE).unwrap(), FileKind::Jpeg).unwrap();
+        let details = exif::tests::sample(true);
+        let len = (details.len() as u16 + 8).to_be_bytes();
+        let photo = [
+            &plain[..2],
+            b"\xff\xe1",
+            &len,
+            b"Exif\0\0",
+            &details,
+            &plain[2..],
+        ]
+        .concat();
+        fs::write(file("a.jpg"), &photo).unwrap();
+        assert!(has("a.jpg", b"ABC\0") && has("a.jpg", b"PREVIEW"));
+
+        let doc = open(&file("a.jpg")).unwrap();
+        assert_eq!((doc.width(), doc.height()), (20, 40)); // turned upright
+        save(&doc, &file("b.jpg")).unwrap();
+        // Also by way of a project, as after a crash.
+        save_quickly(&doc, &file("c.paintrust")).unwrap();
+        let project = open(&file("c.paintrust")).unwrap();
+        assert!(project == doc);
+        save(&project, &file("d.jpg")).unwrap();
+        for name in ["b.jpg", "d.jpg"] {
+            assert!(has(name, b"ABC\0") && !has(name, b"PREVIEW"), "{name}");
+            let again = open(&file(name)).unwrap();
+            assert_eq!((again.width(), again.height()), (20, 40), "{name}"); // not turned twice
+        }
+        // Other types, and pictures without details, stay as they were.
+        save(&doc, &file("e.png")).unwrap();
+        assert!(!has("e.png", b"ABC\0"));
+        assert!(!plain.windows(4).any(|w| w == b"Exif"));
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

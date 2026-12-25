@@ -1,12 +1,12 @@
 //! Small things that would annoy: every test here is about one of them.
 
-use super::tests::{answer, app, drag, screen, start};
+use super::tests::{TestApp, answer, app, drag, screen, start};
 use super::*;
 use crate::store::tests::TempDir;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
-type App = Harness<'static, PaintApp>;
+type App = Harness<'static, TestApp>;
 
 const RED: Rgba = Rgba::rgb(216, 58, 52);
 

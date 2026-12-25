@@ -7,6 +7,7 @@ pub mod color;
 pub mod commands;
 pub mod document;
 pub mod error;
+mod exif;
 pub mod fill;
 pub mod filters;
 pub mod history;

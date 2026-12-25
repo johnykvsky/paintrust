@@ -1,4 +1,4 @@
-//! Fonts the computer already has, on Windows, macOS and Linux. Paintrust ships
+//! Fonts the computer already has, on Windows and Linux. Paintrust ships
 //! no font files: the interface and the Text tool use these, and fall back to
 //! egui's built-in font when none are found.
 
@@ -143,15 +143,12 @@ impl Library {
 /// Interface fonts: (egui name, candidates, used for monospace too?).
 const UI_TEXT: &[&str] = &[
     "segoeui.ttf",
-    "SFNS.ttf",
-    "Helvetica.ttc",
     "DejaVuSans.ttf",
     "NotoSans-Regular.ttf",
     "LiberationSans-Regular.ttf",
 ];
 const UI_SYMBOLS: &[&str] = &[
     "seguisym.ttf",
-    "Apple Symbols.ttf",
     "DejaVuSans.ttf",
     "NotoSansSymbols2-Regular.ttf",
 ];
@@ -162,18 +159,11 @@ fn font_dirs() -> Vec<PathBuf> {
     if let Some(windir) = std::env::var_os("WINDIR") {
         dirs.push(Path::new(&windir).join("Fonts"));
     }
-    for d in [
-        "/System/Library/Fonts",
-        "/System/Library/Fonts/Supplemental",
-        "/Library/Fonts",
-        "/usr/share/fonts",
-        "/usr/local/share/fonts",
-    ] {
+    for d in ["/usr/share/fonts", "/usr/local/share/fonts"] {
         dirs.push(PathBuf::from(d));
     }
     if let Some(home) = std::env::var_os("HOME") {
         let home = PathBuf::from(home);
-        dirs.push(home.join("Library").join("Fonts"));
         dirs.push(home.join(".local").join("share").join("fonts"));
         dirs.push(home.join(".fonts"));
     }

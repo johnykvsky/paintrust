@@ -1,5 +1,7 @@
 //! A picture: a stack of layers that share one size.
 
+use std::sync::Arc;
+
 use crate::canvas::{Raster, Rect};
 use crate::color::{Rgba, mul_255, to_u8};
 use crate::error::{Error, Result};
@@ -38,6 +40,8 @@ pub struct Document {
     height: u32,
     layers: Vec<Layer>,
     active: usize,
+    /// What the camera noted (EXIF), if the picture is from a JPEG file.
+    pub photo_details: Option<Arc<[u8]>>,
 }
 
 impl Document {
@@ -52,6 +56,7 @@ impl Document {
             height: raster.height(),
             layers: vec![Layer::new("Background", raster)],
             active: 0,
+            photo_details: None,
         }
     }
 
@@ -75,6 +80,7 @@ impl Document {
             height,
             active: active.min(layers.len() - 1),
             layers,
+            photo_details: None,
         })
     }
 

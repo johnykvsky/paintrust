@@ -26,12 +26,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The tests write text, and one draws the window. GitHub's computers have no
+      # One test talks to a D-Bus of its own. The others write text, and one draws the window. GitHub's computers have no
       # graphics card, so Mesa draws it on the processor.
       - name: Install a font and a software renderer
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-dejavu-core mesa-vulkan-drivers
+          sudo apt-get install -y --no-install-recommends dbus-daemon fonts-dejavu-core mesa-vulkan-drivers
 
       - name: Install Rust
         run: |

@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align, Align2, Color32, ColorImage, CursorIcon, KeyboardShortcut, Layout, Modifiers,
@@ -29,6 +29,7 @@ use rfd::MessageDialogResult;
 use crate::icons::Icons;
 use crate::recovery::{Leftover, Recovery, Schedule};
 use crate::store::{Store, Window};
+use crate::system_theme::System;
 use crate::{fonts, theme};
 
 mod adjust;
@@ -208,6 +209,11 @@ pub struct PaintApp {
     store: Store,
     recovery: Recovery,
     schedule: Schedule,
+    /// The window's clock when it last moved, and when that was. It stands still while the
+    /// window is hidden.
+    clock: (f64, Instant),
+    /// The desktop's theme, asked for when it's first needed.
+    system: Option<System>,
     /// Picked from the list of recent files.
     open_next: Option<PathBuf>,
     clipboard: Option<arboard::Clipboard>,
@@ -222,9 +228,6 @@ impl PaintApp {
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         fonts::install_ui_fonts(&cc.egui_ctx);
         theme::install(&cc.egui_ctx);
-        if let Some(dark) = store.saved.dark {
-            cc.egui_ctx.set_theme(theme::mode(dark));
-        }
         let mut app = Self {
             session: Session::default(),
             tools: Toolbox::with(store.saved.tools.clone()),
@@ -267,10 +270,13 @@ impl PaintApp {
             renaming: None,
             recovery: Recovery::new(store.recovery_folder()),
             schedule: Schedule::default(),
+            clock: (0.0, Instant::now()),
+            system: None,
             open_next: None,
             store,
             clipboard: None,
         };
+        app.apply_theme(&cc.egui_ctx);
         if let Some(path) = initial_file {
             app.open_path(&path);
         }
@@ -279,6 +285,21 @@ impl PaintApp {
             app.dialog = Some(Dialog::Recover(found));
         }
         app
+    }
+
+    /// Dark or light as chosen, otherwise like the desktop. Dark if that isn't known.
+    fn apply_theme(&mut self, ctx: &egui::Context) {
+        let dark = self.store.saved.dark.unwrap_or_else(|| {
+            let system = self.system.get_or_insert_with(|| {
+                if cfg!(test) {
+                    System::default() // the same result on every desktop
+                } else {
+                    System::follow(ctx)
+                }
+            });
+            system.is_dark().unwrap_or(true)
+        });
+        ctx.set_theme(theme::mode(dark));
     }
 
     // ---- Commands ----------------------------------------------------------------
@@ -307,6 +328,7 @@ impl PaintApp {
                     | Command::Zoom100
                     | Command::ZoomFit
                     | Command::Gridlines
+                    | Command::DesktopTheme
                     | Command::DarkTheme
                     | Command::HistoryList
                     | Command::StatusBar
@@ -404,8 +426,15 @@ impl PaintApp {
             Command::Gridlines => self.show_grid = !self.show_grid,
             Command::DarkTheme => {
                 let dark = ctx.theme() != egui::Theme::Dark;
-                ctx.set_theme(theme::mode(dark));
                 self.store.saved.dark = Some(dark);
+                self.apply_theme(ctx);
+            }
+            Command::DesktopTheme => {
+                self.store.saved.dark = match self.store.saved.dark {
+                    Some(_) => None,
+                    None => Some(ctx.theme() == egui::Theme::Dark), // stays as it is now
+                };
+                self.apply_theme(ctx);
             }
             Command::Recover => {
                 let found = self.recovery.leftovers();
@@ -453,6 +482,7 @@ impl PaintApp {
             Command::Gridlines => Some(self.show_grid),
             Command::HistoryList => Some(self.show_history),
             Command::StatusBar => Some(self.show_status),
+            Command::DesktopTheme => Some(self.store.saved.dark.is_none()),
             Command::DarkTheme => Some(dark),
             Command::FullScreen => Some(self.full_screen),
             _ => self.tools.is_checked(command),
@@ -472,6 +502,8 @@ impl PaintApp {
     }
 
     fn open_path(&mut self, path: &Path) {
+        // After a crash, the picture may be recovered from another folder.
+        let path = &std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let on_disk = io::Stamp::of(path); // before reading, to notice changes meanwhile
         match io::open(path) {
             Ok(doc) => {
@@ -521,6 +553,15 @@ impl PaintApp {
         }
     }
 
+    /// Seconds of the window's clock, which also go on while the window is hidden.
+    fn now(&mut self, ctx: &egui::Context) -> f64 {
+        let time = ctx.input(|i| i.time);
+        if time != self.clock.0 {
+            self.clock = (time, Instant::now());
+        }
+        time + self.clock.1.elapsed().as_secs_f64()
+    }
+
     /// Keeps a copy of unsaved work, during pauses and in the background.
     fn autosave(&mut self, ctx: &egui::Context) {
         if let Some(e) = self.recovery.take_error() {
@@ -534,7 +575,7 @@ impl PaintApp {
             return;
         }
         let revision = self.session.revision();
-        let now = ctx.input(|i| i.time);
+        let now = self.now(ctx);
         let Some(wait) = self.schedule.wait(revision, now) else {
             return;
         };
@@ -1713,6 +1754,7 @@ impl PaintApp {
                 self.allow_close = true;
             } else {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             }
         }
     }
@@ -1741,10 +1783,20 @@ impl PaintApp {
 }
 
 impl eframe::App for PaintApp {
+    /// Runs before every `ui`, and alone while the window is minimised or covered. Unsaved
+    /// work must be safe then too.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_close_request(ctx);
+        self.apply_theme(ctx);
+        self.autosave(ctx);
+        if let Some(problem) = self.store.take_problem() {
+            self.status = Some(problem);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
         self.popup_open = egui::Popup::is_any_open(ctx);
-        self.handle_close_request(ctx);
         self.handle_dropped_files(ctx);
         self.handle_shortcuts(ctx);
         self.update_title(ctx);
